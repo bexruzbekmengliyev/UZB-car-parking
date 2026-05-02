@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>O'zbek Mashinalari: Toshkent Racer</title>
+  <style>
+    body {
+      margin: 0; overflow: hidden; background: #111; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      touch-action: none;
+    }
+    canvas { display: block; }
+    #ui-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;
+    }
+    .screen {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+      align-items: center; justify-content: center; color: white; pointer-events: auto;
+      transition: opacity 0.5s;
+    }
+    .hidden { opacity: 0; pointer-events: none !important; }
+    h1 { font-size: 3rem; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 5px; color: #00ff88; text-shadow: 0 0 20px #00ff88; }
+    h2 { margin-bottom: 30px; font-size: 1.2rem; opacity: 0.7; }
+    .car-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; max-width: 800px; padding: 20px; }
+    .car-card {
+      background: #222; border: 2px solid #444; border-radius: 10px; padding: 15px; cursor: pointer;
+      text-align: center; transition: all 0.3s;
+    }
+    .car-card:hover, .car-card.selected { border-color: #00ff88; background: #2a2a2a; transform: scale(1.05); }
+    .car-icon { width: 100%; height: 60px; margin-bottom: 10px; }
+    .btn {
+      background: #00ff88; color: #000; padding: 15px 40px; font-size: 1.2rem; border: none;
+      border-radius: 30px; cursor: pointer; margin-top: 20px; font-weight: bold; text-transform: uppercase;
+      box-shadow: 0 0 15px #00ff88; transition: transform 0.2s;
+    }
+    .btn:hover { transform: scale(1.1); background: #00cc66; }
+    #hud {
+      position: absolute; top: 20px; left: 20px; display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+    }
+    .hud-item { background: rgba(0,0,0,0.6); color: white; padding: 8px 15px; border-radius: 20px; font-size: 0.9rem; backdrop-filter: blur(5px); border: 1px solid rgba(255,255,255,0.2); }
+    #night-toggle {
+      position: absolute; top: 20px; right: 20px; pointer-events: auto;
+      background: rgba(0,0,0,0.6); color: white; padding: 10px 20px; border-radius: 20px; cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(5px);
+    }
+    #controls {
+      position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-between; padding: 0 30px; box-sizing: border-box; pointer-events: auto;
+    }
+    .ctrl-group { display: flex; gap: 15px; }
+    .ctrl-btn {
+      width: 60px; height: 60px; background: rgba(255,255,255,0.2); border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; font-size: 2rem; color: white;
+      border: 2px solid rgba(255,255,255,0.4); user-select: none;
+    }
+    .ctrl-btn:active { background: rgba(0,255,136,0.5); }
+  </style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="ui-layer">
+  <!-- MAIN MENU -->
+  <div id="menu-screen" class="screen">
+    <h1>Toshkent Racer</h1>
+    <h2>O'zbek Avtomobillari Simulyatori</h2>
+    <p style="margin-bottom:20px; opacity:0.6;">Mashinani tanlang</p>
+    <div class="car-grid" id="car-selector"></div>
+    <button class="btn" onclick="startGame()">Boshlash</button>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-item" id="speed-display">🚗 0 km/s</div>
+    <div class="hud-item" id="car-name-display">🏷️ Cobalt</div>
+  </div>
+  <button id="night-toggle" class="hidden" onclick="toggleDayNight()">🌙 Tun</button>
+
+  <!-- TOUCH CONTROLS -->
+  <div id="controls" class="hidden">
+    <div class="ctrl-group">
+      <div class="ctrl-btn" ontouchstart="keys.left=true" ontouchend="keys.left=false" onmousedown="keys.left=true" onmouseup="keys.left=false">◀</div>
+      <div class="ctrl-btn" ontouchstart="keys.right=true" ontouchend="keys.right=false" onmousedown="keys.right=true" onmouseup="keys.right=false">▶</div>
+    </div>
+    <div class="ctrl-group">
+      <div class="ctrl-btn" ontouchstart="keys.brake=true" ontouchend="keys.brake=false" onmousedown="keys.brake=true" onmouseup="keys.brake=false">⏸</div>
+      <div class="ctrl-btn" ontouchstart="keys.up=true" ontouchend="keys.up=false" onmousedown="keys.up=true" onmouseup="keys.up=false">▲</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// --- CONFIG & STATE ---
+let W, H;
+const resize = () => { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; };
+window.addEventListener('resize', resize);
+resize();
+
+const cars = [
+  { id: 'cobalt', name: 'Cobalt', color: '#ffffff', width: 45, height: 22, speed: 6, handling: 0.045, accel: 0.15, desc: 'Tez va yengil' },
+  { id: 'gentra', name: 'Gentra', color: '#222222', width: 50, height: 23, speed: 6.5, handling: 0.04, accel: 0.18, desc: 'Zamonaviy sedan' },
+  { id: 'malibu', name: 'Malibu', color: '#1a237e', width: 52, height: 24, speed: 7, handling: 0.038, accel: 0.2, desc: 'Biznes klass' },
+  { id: 'damas', name: 'Damas', color: '#9e9e9e', width: 55, height: 28, speed: 4.5, handling: 0.03, accel: 0.1, desc: 'Kichik va keng' },
+  { id: 'nexia', name: 'Nexia', color: '#b71c1c', width: 48, height: 22, speed: 6, handling: 0.042, accel: 0.16, desc: 'Afsonaviy' },
+  { id: 'equinox', name: 'Equinox', color: '#333333', width: 58, height: 28, speed: 6.5, handling: 0.035, accel: 0.19, desc: 'Katta SUV' }
+];
+
+let selectedCar = cars[0];
+let gameState = 'menu'; // menu, playing
+let isNight = false;
+const keys = { up: false, down: false, left: false, right: false, brake: false };
+
+// --- PHYSICS & ENTITIES ---
+let player = { x: 0, y: 0, angle: 0, vx: 0, vy: 0, angularVel: 0 };
+let camera = { x: 0, y: 0 };
+let traffic = [];
+let buildings = [];
+
+// Generate City
+function generateCity() {
+  buildings = [];
+  traffic = [];
+  // Create a grid of buildings
+  const gridSize = 400;
+  for(let x = -5; x < 5; x++) {
+    for(let y = -5; y < 5; y++) {
+      if(Math.random() > 0.2) {
+        buildings.push({
+          x: x * gridSize + 150, y: y * gridSize + 150,
+          w: 180 + Math.random()*100, h: 180 + Math.random()*100,
+          hgt: 10 + Math.random()*30, color: `hsl(${Math.random()*60 + 200}, 30%, ${isNight?20:60}%)`
+        });
+      }
+    }
+  }
+  
+  // Spawn traffic
+  for(let i=0; i<15; i++) {
+    traffic.push({
+      x: (Math.random()-0.5)*2000, y: (Math.random()-0.5)*2000,
+      angle: Math.random() * Math.PI * 2,
+      speed: 2 + Math.random()*2,
+      carType: cars[Math.floor(Math.random()*cars.length)],
+      turnTimer: Math.random() * 100
+    });
+  }
+}
+
+function drawCar(ctx, x, y, angle, width, height, color, isPlayer=false) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath(); ctx.ellipse(3, 5, width*0.45, height*0.8, 0, 0, Math.PI*2); ctx.fill();
+
+  // Body
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(-width/2, -height/2, width, height, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 1; ctx.stroke();
+
+  // Windows
+  ctx.fillStyle = '#112233';
+  ctx.fillRect(-width*0.3, -height*0.35, width*0.5, height*0.6);
+  
+  // Headlights
+  if(isPlayer) {
+    ctx.fillStyle = isNight ? '#ffffcc' : '#ffffaa';
+    ctx.beginPath(); ctx.arc(-width/2 + 5, -height/2 + 5, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-width/2 + 5, height/2 - 5, 3, 0, Math.PI*2); ctx.fill();
+    
+    if(isNight) {
+      ctx.fillStyle = 'rgba(255,255,200,0.15)';
+      ctx.beginPath(); ctx.moveTo(-width/2, -height/2+2); ctx.lineTo(-200, -80); ctx.lineTo(-200, 80); ctx.lineTo(-width/2, height/2-2); ctx.fill();
+    }
+  }
+
+  // Taillights
+  ctx.fillStyle = isNight ? '#ff3333' : '#aa2222';
+  ctx.fillRect(width/2 - 3, -height/2 + 4, 3, 8);
+  ctx.fillRect(width/2 - 3, height/2 - 12, 3, 8);
+
+  ctx.restore();
+}
+
+function updatePlayer(dt) {
+  const c = selectedCar;
+  if(keys.up) player.vx += Math.cos(player.angle) * c.accel;
+  if(keys.down) player.vx -= Math.cos(player.angle) * c.accel * 0.5;
+  if(keys.left) player.angularVel += c.handling * (player.vx / c.speed);
+  if(keys.right) player.angularVel -= c.handling * (player.vx / c.speed);
+  
+  // Physics
+  player.vx *= 0.96; // Friction
+  player.angularVel *= 0.92;
+  player.angle += player.angularVel;
+  
+  player.x += player.vx * Math.cos(player.angle);
+  player.y += player.vx * Math.sin(player.angle);
+
+  // Collision with buildings
+  buildings.forEach(b => {
+    if(player.x > b.x - b.w/2 - c.width/2 && player.x < b.x + b.w/2 + c.width/2 &&
+       player.y > b.y - b.h/2 - c.height/2 && player.y < b.y + b.h/2 + c.height/2) {
+       player.vx *= -0.5;
+       player.x -= player.vx * Math.cos(player.angle) * 2;
+       player.y -= player.vy * Math.sin(player.angle) * 2;
+    }
+  });
+
+  // Camera follow
+  const targetCamX = player.x - W/2 * Math.cos(player.angle) + H/2 * Math.sin(player.angle);
+  const targetCamY = player.y - W/2 * Math.sin(player.angle) - H/2 * Math.cos(player.angle);
+  camera.x += (targetCamX - camera.x) * 0.08;
+  camera.y += (targetCamY - camera.y) * 0.08;
+}
+
+function updateTraffic() {
+  traffic.forEach(t => {
+    t.x += Math.cos(t.angle) * t.speed;
+    t.y += Math.sin(t.angle) * t.speed;
+    t.turnTimer--;
+    if(t.turnTimer <= 0) {
+      t.angle += (Math.random() - 0.5) * Math.PI / 2;
+      t.turnTimer = 50 + Math.random() * 150;
+    }
+    // Wrap around
+    if(Math.abs(t.x - player.x) > 3000) t.x = player.x + (Math.random()-0.5)*2000;
+    if(Math.abs(t.y - player.y) > 3000) t.y = player.y + (Math.random()-0.5)*2000;
+  });
+}
+
+function render() {
+  ctx.fillStyle = isNight ? '#121215' : '#333333';
+  ctx.fillRect(0, 0, W, H);
+  
+  ctx.save();
+  ctx.translate(-camera.x, -camera.y);
+
+  // Draw Roads (Grid)
+  ctx.fillStyle = isNight ? '#222222' : '#444444';
+  const gridSize = 400;
+  const startX = Math.floor(camera.x / gridSize) * gridSize - gridSize*2;
+  const startY = Math.floor(camera.y / gridSize) * gridSize - gridSize*2;
+  for(let x = startX; x < camera.x + W + gridSize*2; x += gridSize) {
+    for(let y = startY; y < camera.y + H + gridSize*2; y += gridSize) {
+      ctx.fillRect(x - gridSize*0.9, y - gridSize*0.1, gridSize*2, gridSize*0.2);
+      ctx.fillRect(x - gridSize*0.1, y - gridSize*0.9, gridSize*0.2, gridSize*2);
+      
+      // Road lines
+      ctx.fillStyle = isNight ? '#555555' : '#ffffff';
+      ctx.fillRect(x - gridSize*0.9, y, gridSize*2, 2);
+      ctx.fillRect(x, y - gridSize*0.9, 2, gridSize*2);
+      ctx.fillStyle = isNight ? '#222222' : '#444444';
+    }
+  }
+
+  // Buildings
+  buildings.forEach(b => {
+    // Simple 3D effect
+    ctx.fillStyle = isNight ? b.color.replace('60%', '20%') : b.color;
+    ctx.fillRect(b.x - b.w/2, b.y - b.h/2, b.w, b.h);
+    ctx.fillStyle = isNight ? '#000' : 'rgba(0,0,0,0.3)';
+    ctx.fillRect(b.x - b.w/2 + b.hgt, b.y - b.h/2 + b.hgt, b.w, b.h); // fake roof shadow
+    // Windows at night
+    if(isNight) {
+      ctx.fillStyle = Math.random() > 0.7 ? '#ffaa00' : '#222';
+      ctx.fillRect(b.x - 20, b.y - 20, 40, 40);
+    }
+  });
+
+  // Traffic
+  traffic.forEach(t => {
+    drawCar(ctx, t.x, t.y, t.angle + Math.PI/2, t.carType.width, t.carType.height, t.carType.color);
+  });
+
+  // Player
+  drawCar(ctx, player.x, player.y, player.angle + Math.PI/2, selectedCar.width, selectedCar.height, selectedCar.color, true);
+
+  ctx.restore();
+
+  // Night Overlay Vignette
+  if(isNight) {
+    const grad = ctx.createRadialGradient(W/2, H/2, 100, W/2, H/2, W*0.8);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.7)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,H);
+  }
+}
+
+function gameLoop() {
+  if(gameState === 'playing') {
+    updatePlayer();
+    updateTraffic();
+    render();
+    
+    // HUD
+    const speed = Math.abs(Math.round(player.vx * 10));
+    document.getElementById('speed-display').innerText = `🚗 ${speed} km/s`;
+  }
+  requestAnimationFrame(gameLoop);
+}
+
+// --- UI & INPUT ---
+function initMenu() {
+  const grid = document.getElementById('car-selector');
+  cars.forEach(c => {
+    const el = document.createElement('div');
+    el.className = 'car-card';
+    el.innerHTML = `<h3>${c.name}</h3><p style="font-size:0.8rem;color:#888">${c.desc}</p>`;
+    el.onclick = () => {
+      document.querySelectorAll('.car-card').forEach(e => e.classList.remove('selected'));
+      el.classList.add('selected');
+      selectedCar = c;
+    };
+    grid.appendChild(el);
+  });
+}
+
+window.startGame = function() {
+  gameState = 'playing';
+  document.getElementById('menu-screen').classList.add('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('night-toggle').classList.remove('hidden');
+  document.getElementById('controls').classList.remove('hidden');
+  document.getElementById('car-name-display').innerText = `🏷️ ${selectedCar.name}`;
+  
+  player = { x: 0, y: 0, angle: 0, vx: 0, angularVel: 0 };
+  generateCity();
+};
+
+window.toggleDayNight = function() {
+  isNight = !isNight;
+  document.getElementById('night-toggle').innerText = isNight ? '☀️ Kun' : '🌙 Tun';
+  // Regenerate city for lighting changes
+  buildings.forEach(b => {
+    b.color = isNight ? b.color.replace('60%', '20%') : b.color.replace('20%', '60%');
+  });
+};
+
+// Keyboard
+window.addEventListener('keydown', e => {
+  if(e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
+  if(e.key === 'ArrowDown' || e.key === 's') keys.down = true;
+  if(e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+  if(e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+  if(e.key === ' ') keys.brake = true;
+});
+window.addEventListener('keyup', e => {
+  if(e.key === 'ArrowUp' || e.key === 'w') keys.up = false;
+  if(e.key === 'ArrowDown' || e.key === 's') keys.down = false;
+  if(e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+  if(e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+  if(e.key === ' ') keys.brake = false;
+});
+
+// Start
+initMenu();
+gameLoop();
+</script>
+</body>
+</html>
